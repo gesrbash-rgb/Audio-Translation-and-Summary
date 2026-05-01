@@ -1,0 +1,61 @@
+// SpeechRecognizerHelper.kt - التعرف على الكلام
+package com.example.videotranslator
+
+import android.content.Context
+import com.google.cloud.speech.v1.*
+import com.google.protobuf.ByteString
+import java.io.File
+
+class SpeechRecognizerHelper(private val context: Context) {
+
+    fun recognizeSpeech(audioFile: File): String {
+        // استخدام ML Kit للتعرف على الكلام محلياً
+        // أو Google Cloud Speech-to-Text للدقة الأعلى
+        return recognizeWithCloudAPI(audioFile)
+    }
+
+    private fun recognizeWithCloudAPI(audioFile: File): String {
+        val speechClient = SpeechClient.create()
+
+        val audioBytes = ByteString.copyFrom(audioFile.readBytes())
+        val audio = RecognitionAudio.newBuilder()
+            .setContent(audioBytes)
+            .build()
+
+        val config = RecognitionConfig.newBuilder()
+            .setEncoding(RecognitionConfig.AudioEncoding.LINEAR16)
+            .setSampleRateHertz(16000)
+            .setLanguageCode("en-US")
+            .setEnableAutomaticPunctuation(true)
+            .addAlternativeLanguageCodes("ar-SA")
+            .addAlternativeLanguageCodes("fr-FR")
+            .addAlternativeLanguageCodes("es-ES")
+            .addAlternativeLanguageCodes("zh-CN")
+            .build()
+
+        // للملفات الطويلة استخدم LongRunningRecognize
+        val response = if (audioFile.length() > 1_000_000) {
+            longRunningRecognize(speechClient, config, audio)
+        } else {
+            val response = speechClient.recognize(config, audio)
+            response.resultsList.joinToString(" ") { result ->
+                result.alternativesList[0].transcript
+            }
+        }
+
+        speechClient.close()
+        return response
+    }
+
+    private fun longRunningRecognize(
+        client: SpeechClient,
+        config: RecognitionConfig,
+        audio: RecognitionAudio
+    ): String {
+        val operation = client.longRunningRecognizeAsync(config, audio)
+        val response = operation.get()
+        return response.resultsList.joinToString(" ") { result ->
+            result.alternativesList[0].transcript
+        }
+    }
+}

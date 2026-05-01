@@ -1,0 +1,40 @@
+// AudioExtractor.kt - استخراج الصوت من الفيديو
+package com.example.videotranslator
+
+import android.content.Context
+import android.net.Uri
+import com.arthenica.ffmpegkit.FFmpegKit
+import com.arthenica.ffmpegkit.ReturnCode
+import java.io.File
+
+class AudioExtractor(private val context: Context) {
+
+    fun extractAudio(videoUri: Uri): File {
+        val inputPath = getPathFromUri(videoUri)
+        val outputFile = File(context.cacheDir, "extracted_audio.wav")
+
+        val command = "-i \"$inputPath\" -vn -acodec pcm_s16le -ar 16000 -ac 1 \"${outputFile.absolutePath}\" -y"
+
+        val session = FFmpegKit.execute(command)
+        if (!ReturnCode.isSuccess(session.returnCode)) {
+            throw Exception("فشل في استخراج الصوت: ${session.failStackTrace}")
+        }
+
+        return outputFile
+    }
+
+    private fun getPathFromUri(uri: Uri): String {
+        // للملفات المحلية
+        if (uri.scheme == "file") return uri.path!!
+
+        // للروابط content://
+        val inputStream = context.contentResolver.openInputStream(uri)
+        val tempFile = File(context.cacheDir, "temp_video.mp4")
+        inputStream?.use { input ->
+            tempFile.outputStream().use { output ->
+                input.copyTo(output)
+            }
+        }
+        return tempFile.absolutePath
+    }
+}

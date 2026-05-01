@@ -1,0 +1,77 @@
+// SubtitleParser.kt - قراءة الترجمات المدمجة
+package com.example.videotranslator
+
+import android.content.Context
+import android.net.Uri
+import com.arthenica.ffmpegkit.FFmpegKit
+import com.arthenica.ffmpegkit.ReturnCode
+import java.io.File
+
+class SubtitleParser {
+
+    fun parseFromVideo(context: Context, videoUri: Uri): String {
+        val inputPath = copyToCache(context, videoUri)
+        val outputFile = File(context.cacheDir, "subtitles.srt")
+
+        // استخراج الترجمة المدمجة من الفيديو
+        val command = "-i \"$inputPath\" -map 0:s:0 \"${outputFile.absolutePath}\" -y"
+        val session = FFmpegKit.execute(command)
+
+        return if (ReturnCode.isSuccess(session.returnCode) && outputFile.exists()) {
+            parseSrtFile(outputFile)
+        } else {
+            // محاولة استخراج الترجمة من مسار بديل
+            extractEmbeddedSubtitles(inputPath, context)
+        }
+    }
+
+    private fun parseSrtFile(file: File): String {
+        val lines = file.readLines()
+        val textLines = mutableListOf<String>()
+
+        var isTextLine = false
+        for (line in lines) {
+            when {
+                line.isBlank() -> isTextLine = false
+                line.contains("-->") -> isTextLine = true
+                isTextLine -> textLines.add(line.replace(Regex("<[^>]*>"), ""))
+            }
+        }
+
+        return textLines.joinToString("\n")
+    }
+
+    private fun extractEmbeddedSubtitles(inputPath: String, context: Context): String {
+        // محاولة استخراج كل مسارات الترجمة
+        val outputFile = File(context.cacheDir, "subtitles_alt.vtt")
+        val command = "-i \"$inputPath\" -map 0:s? -c:s webvtt \"${outputFile.absolutePath}\" -y"
+        val session = FFmpegKit.execute(command)
+
+        return if (ReturnCode.isSuccess(session.returnCode) && outputFile.exists()) {
+            parseVttFile(outputFile)
+        } else {
+            throw Exception("لا توجد ترجمة مدمجة في هذا الفيديو")
+        }
+    }
+
+    private fun parseVttFile(file: File): String {
+        val lines = file.readLines()
+        return lines.filter { line ->
+            !line.startsWith("WEBVTT") &&
+            !line.contains("-->") &&
+            line.isNotBlank() &&
+            !line.matches(Regex("\\d+"))
+        }.joinToString("\n")
+    }
+
+    private fun copyToCache(context: Context, uri: Uri): String {
+        val inputStream = context.contentResolver.openInputStream(uri)
+        val tempFile = File(context.cacheDir, "temp_video_sub.mp4")
+        inputStream?.use { input ->
+            tempFile.outputStream().use { output ->
+                input.copyTo(output)
+            }
+        }
+        return tempFile.absolutePath
+    }
+}

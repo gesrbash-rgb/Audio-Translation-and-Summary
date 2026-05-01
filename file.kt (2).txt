@@ -1,0 +1,226 @@
+// MainActivity.kt
+package com.example.videotranslator
+
+import android.app.Activity
+import android.content.*
+import android.net.Uri
+import android.os.Bundle
+import android.provider.OpenableColumns
+import android.view.View
+import android.widget.*
+import androidx.appcompat.app.AppCompatActivity
+import com.google.android.exoplayer2.ExoPlayer
+import com.google.android.exoplayer2.MediaItem
+import com.google.android.exoplayer2.ui.PlayerView
+import com.google.android.material.textfield.TextInputLayout
+import com.google.mlkit.nl.translate.*
+import kotlinx.coroutines.*
+
+class MainActivity : AppCompatActivity() {
+
+    private lateinit var player: ExoPlayer
+    private lateinit var playerView: PlayerView
+    private lateinit var tvTranslation: TextView
+    private lateinit var spinnerTargetLang: Spinner
+    private lateinit var urlInputLayout: TextInputLayout
+    private lateinit var etVideoUrl: EditText
+
+    private var videoUri: Uri? = null
+    private var translationJob: Job? = null
+    private val translatedText = StringBuilder()
+
+    private val languages = mapOf(
+        "العربية" to TranslateLanguage.ARABIC,
+        "English" to TranslateLanguage.ENGLISH,
+        "Français" to TranslateLanguage.FRENCH,
+        "Español" to TranslateLanguage.SPANISH,
+        "中文" to TranslateLanguage.CHINESE,
+        "हिन्दी" to TranslateLanguage.HINDI,
+        "Deutsch" to TranslateLanguage.GERMAN,
+        "Türkçe" to TranslateLanguage.TURKISH,
+        "日本語" to TranslateLanguage.JAPANESE,
+        "한국어" to TranslateLanguage.KOREAN,
+        "Русский" to TranslateLanguage.RUSSIAN,
+        "Português" to TranslateLanguage.PORTUGUESE
+    )
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContentView(R.layout.activity_main)
+
+        initViews()
+        setupPlayer()
+        setupLanguageSpinner()
+        setupButtons()
+    }
+
+    private fun initViews() {
+        playerView = findViewById(R.id.playerView)
+        tvTranslation = findViewById(R.id.tvTranslation)
+        spinnerTargetLang = findViewById(R.id.spinnerTargetLang)
+        urlInputLayout = findViewById(R.id.urlInputLayout)
+        etVideoUrl = findViewById(R.id.etVideoUrl)
+    }
+
+    private fun setupPlayer() {
+        player = ExoPlayer.Builder(this).build()
+        playerView.player = player
+    }
+
+    private fun setupLanguageSpinner() {
+        val adapter = ArrayAdapter(
+            this,
+            android.R.layout.simple_spinner_item,
+            languages.keys.toList()
+        )
+        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
+        spinnerTargetLang.adapter = adapter
+    }
+
+    private fun setupButtons() {
+        findViewById<Button>(R.id.btnLocalVideo).setOnClickListener {
+            urlInputLayout.visibility = View.GONE
+            pickLocalVideo()
+        }
+
+        findViewById<Button>(R.id.btnUrlVideo).setOnClickListener {
+            urlInputLayout.visibility = View.VISIBLE
+        }
+
+        findViewById<Button>(R.id.btnStartTranslate).setOnClickListener {
+            startTranslation()
+        }
+
+        findViewById<Button>(R.id.btnCopyText).setOnClickListener {
+            copyTranslation()
+        }
+    }
+
+    private fun pickLocalVideo() {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "video/*"
+        }
+        startActivityForResult(intent, REQUEST_VIDEO_PICK)
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQUEST_VIDEO_PICK && resultCode == Activity.RESULT_OK) {
+            data?.data?.let { uri ->
+                videoUri = uri
+                playVideo(uri)
+            }
+        }
+    }
+
+    private fun playVideo(uri: Uri) {
+        val mediaItem = MediaItem.fromUri(uri)
+        player.setMediaItem(mediaItem)
+        player.prepare()
+    }
+
+    private fun startTranslation() {
+        val urlText = etVideoUrl.text.toString()
+        if (urlText.isNotBlank()) {
+            videoUri = Uri.parse(urlText)
+            playVideo(videoUri!!)
+        }
+
+        if (videoUri == null) {
+            Toast.makeText(this, "الرجاء اختيار فيديو أولاً", Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        val isSpeechMode = findViewById<RadioButton>(R.id.rbSpeechMode).isChecked
+        val targetLangName = spinnerTargetLang.selectedItem.toString()
+        val targetLang = languages[targetLangName] ?: TranslateLanguage.ARABIC
+
+        if (isSpeechMode) {
+            startSpeechTranslation(targetLang)
+        } else {
+            startSubtitleTranslation(targetLang)
+        }
+    }
+
+    private fun startSpeechTranslation(targetLang: String) {
+        translationJob = CoroutineScope(Dispatchers.Main).launch {
+            tvTranslation.text = "جاري استخراج الصوت والترجمة..."
+
+            val audioExtractor = AudioExtractor(this@MainActivity)
+            val speechRecognizer = SpeechRecognizerHelper(this@MainActivity)
+            val translator = TranslatorHelper()
+
+            try {
+                // استخراج الصوت من الفيديو
+                val audioFile = withContext(Dispatchers.IO) {
+                    audioExtractor.extractAudio(videoUri!!)
+                }
+
+                // التعرف على الكلام
+                val recognizedText = withContext(Dispatchers.IO) {
+                    speechRecognizer.recognizeSpeech(audioFile)
+                }
+
+                // ترجمة النص
+                val translated = translator.translate(
+                    recognizedText,
+                    TranslateLanguage.ENGLISH,
+                    targetLang
+                )
+
+                translatedText.clear()
+                translatedText.append(translated)
+                tvTranslation.text = translated
+
+            } catch (e: Exception) {
+                tvTranslation.text = "حدث خطأ: ${e.message}"
+            }
+        }
+    }
+
+    private fun startSubtitleTranslation(targetLang: String) {
+        translationJob = CoroutineScope(Dispatchers.Main).launch {
+            tvTranslation.text = "جاري قراءة الترجمة وترجمتها..."
+
+            val subtitleParser = SubtitleParser()
+            val translator = TranslatorHelper()
+
+            try {
+                val subtitles = withContext(Dispatchers.IO) {
+                    subtitleParser.parseFromVideo(this@MainActivity, videoUri!!)
+                }
+
+                val translated = translator.translate(
+                    subtitles,
+                    TranslateLanguage.ENGLISH,
+                    targetLang
+                )
+
+                translatedText.clear()
+                translatedText.append(translated)
+                tvTranslation.text = translated
+
+            } catch (e: Exception) {
+                tvTranslation.text = "حدث خطأ: ${e.message}"
+            }
+        }
+    }
+
+    private fun copyTranslation() {
+        val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        val clip = ClipData.newPlainText("translation", translatedText.toString())
+        clipboard.setPrimaryClip(clip)
+        Toast.makeText(this, "تم نسخ الترجمة", Toast.LENGTH_SHORT).show()
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        player.release()
+        translationJob?.cancel()
+    }
+
+    companion object {
+        const val REQUEST_VIDEO_PICK = 1001
+    }
+}

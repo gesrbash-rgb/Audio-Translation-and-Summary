@@ -1,0 +1,56 @@
+// TranslatorHelper.kt - محرك الترجمة
+package com.example.videotranslator
+
+import com.google.mlkit.nl.translate.*
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+
+class TranslatorHelper {
+
+    suspend fun translate(
+        text: String,
+        sourceLang: String,
+        targetLang: String
+    ): String {
+        val options = TranslatorOptions.Builder()
+            .setSourceLanguage(sourceLang)
+            .setTargetLanguage(targetLang)
+            .build()
+
+        val translator = Translation.getClient(options)
+
+        // تحميل النموذج
+        downloadModelIfNeeded(translator)
+
+        // تقسيم النص إلى أجزاء للترجمة
+        val chunks = text.chunked(4500)
+        val translatedChunks = mutableListOf<String>()
+
+        for (chunk in chunks) {
+            val result = translateChunk(translator, chunk)
+            translatedChunks.add(result)
+        }
+
+        translator.close()
+        return translatedChunks.joinToString("\n")
+    }
+
+    private suspend fun downloadModelIfNeeded(translator: Translator) =
+        suspendCancellableCoroutine { cont ->
+            val conditions = DownloadConditions.Builder()
+                .requireWifi()
+                .build()
+
+            translator.downloadModelIfNeeded(conditions)
+                .addOnSuccessListener { cont.resume(Unit) }
+                .addOnFailureListener { cont.resumeWithException(it) }
+        }
+
+    private suspend fun translateChunk(translator: Translator, text: String): String =
+        suspendCancellableCoroutine { cont ->
+            translator.translate(text)
+                .addOnSuccessListener { result -> cont.resume(result) }
+                .addOnFailureListener { cont.resumeWithException(it) }
+        }
+}
